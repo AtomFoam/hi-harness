@@ -59,27 +59,49 @@ function numberFootnoteIdentifiers() {
   };
 }
 
-// Consume a price's opening dollar before remark-math can pair it with the
-// next price or formula. Let the Markdown tokenizer handle code and escapes.
 const normalizeMath: Plugin<[string], Root> = function (source) {
-  const price =
-    /\$\d+(?:[.,]\d+)*(?=\s+(?:\*\*|[^\s+\-*/^=<>:×÷\\])|[–—，。；！？]|-\$|[,.](?!\d))/y;
-  this.data('micromarkExtensions')?.push({
-    text: {
-      36: {
-        tokenize(effects, ok, nok) {
-          return (code) => {
-            price.lastIndex = this.now().offset;
-            if (!price.test(source)) return nok(code);
-            effects.enter('data');
-            effects.consume(code);
-            effects.exit('data');
-            return ok;
-          };
-        },
+  remarkMath.call(this);
+  const text = this.data('micromarkExtensions')?.at(-1)?.text;
+  const mathText = text?.[36];
+  const amount = /\$\d+(?:[.,]\d+)*/y;
+  const priceContext = /\s+(?:\*\*|[^\s+\-*/^=<>:×÷\\])|[–—]|-\$|[,.](?!\d)/y;
+  if (text && mathText && !Array.isArray(mathText)) {
+    text[36] = {
+      ...mathText,
+      tokenize(effects, ok, nok) {
+        const start = this.now().offset;
+        amount.lastIndex = start;
+        if (!amount.test(source)) return mathText.tokenize.call(this, effects, ok, nok);
+
+        // Chinese prose can run directly into the next formula without a space.
+        // End the price here so its dollar cannot pair with that formula's opener.
+        if (/[\p{Script=Han}，。、：；！？]/u.test(source[amount.lastIndex] ?? '')) {
+          return nok;
+        }
+        priceContext.lastIndex = amount.lastIndex;
+        if (!priceContext.test(source)) return mathText.tokenize.call(this, effects, ok, nok);
+
+        // Let remark-math find the matching delimiter. Roll back a price match
+        // if that delimiter belongs to another price, formula or literal text.
+        return mathText.tokenize.call(
+          this,
+          effects,
+          (code) => {
+            const end = this.now().offset;
+            const beforeClose = source.slice(start + 1, end - 1);
+            const afterClose = source[end] ?? '';
+            const atOpeningBoundary = /[\s\p{Ps}\p{Pi}*_~]$/u.test(beforeClose);
+            const opensAnotherSpan =
+              /\d/.test(afterClose) || (atOpeningBoundary && /\S/.test(afterClose));
+            const hasCodeOrEscape =
+              beforeClose.includes('`') || /(?:^|[^\\])(?:\\\\)*\\$/.test(beforeClose);
+            return opensAnotherSpan || hasCodeOrEscape ? nok(code) : ok(code);
+          },
+          nok,
+        );
       },
-    },
-  });
+    };
+  }
   function visit(node: Nodes) {
     // Keep fenced examples literal even when rehype-katex is active.
     if (node.type === 'code' && node.lang === 'math') node.lang = null;
@@ -326,7 +348,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     assistantMessage && typeof window !== 'undefined' && window.__hhChatPetImport === true;
   const plugins: NonNullable<Options['remarkPlugins']> = [remarkGfm, remarkCjkFriendly];
   const hasMath = text.includes('$');
-  if (hasMath) plugins.push(remarkMath, [normalizeMath, text]);
+  if (hasMath) plugins.push([normalizeMath, text]);
   if (text.includes('[^')) plugins.push(numberFootnoteIdentifiers);
   const footnotePrefix = useId() + '-';
   // A new renderer is a new React component type and would remount images on every refresh.

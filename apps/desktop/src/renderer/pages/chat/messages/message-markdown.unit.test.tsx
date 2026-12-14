@@ -137,12 +137,62 @@ test('escaped prices and fenced math examples remain literal alongside real math
   assert.ok(html.includes('<pre><code>$x+y$'));
 });
 
-test('prices do not consume the next formula, emphasis or inline code', () => {
-  const text = ['$5 and $x^2$', '$5 **or** $10', 'Pay $5 with `$code$`', '$2 + 3 = 5$'].join(
-    '\n\n',
-  );
-  const html = renderToStaticMarkup(<MessageMarkdown text={text} />);
-  assert.equal((html.match(/class="katex"/g) ?? []).length, 2);
-  assert.ok(html.includes('$5 <strong>or</strong> $10'));
-  assert.ok(html.includes('Pay $5 with <code>$code$</code>'));
+for (const formula of ['2 x + 1', '3 y - 2', '2 + 3 = 5']) {
+  test(`digit-leading formula renders as math: ${formula}`, () => {
+    const html = renderToStaticMarkup(<MessageMarkdown text={`$${formula}$`} />);
+    assert.ok(
+      html.includes('<annotation encoding="application/x-tex">' + formula + '</annotation>'),
+    );
+  });
+}
+
+test('prices stay literal beside other prices, emphasis, inline code and escaped dollars', () => {
+  for (const [source, rendered] of [
+    ['$5 and $10', '$5 and $10'],
+    ['$5、$10，合计$15。', '$5、$10，合计$15。'],
+    ['$5 **or** $10', '$5 <strong>or</strong> $10'],
+    ['Pay $5 with `fee$code$`', 'Pay $5 with <code>fee$code$</code>'],
+    [String.raw`$5 and \$ in prose`, '$5 and $ in prose'],
+  ] as const) {
+    const html = renderToStaticMarkup(<MessageMarkdown text={source} />);
+    assert.ok(html.includes('<p>' + rendered + '</p>'), source);
+    assert.doesNotMatch(html, /katex/, source);
+  }
+});
+
+test('a price before a formula keeps its dollar and leaves the whole formula intact', () => {
+  for (const formula of ['x^2', '2 x + 1']) {
+    const html = renderToStaticMarkup(<MessageMarkdown text={`$5 and $${formula}$`} />);
+    assert.match(html, /<p>\$5 and <span class="katex">/);
+    assert.ok(
+      html.includes('<annotation encoding="application/x-tex">' + formula + '</annotation>'),
+    );
+    assert.equal((html.match(/class="katex"/g) ?? []).length, 1);
+  }
+});
+
+test('Chinese prose keeps prices literal and adjacent formulas intact', () => {
+  for (const [prefix, formula] of [
+    ['$5，公式', 'x^2'],
+    ['$5。', 'x^2'],
+    ['$5：', '2 x + 1'],
+    ['$5、$10；公式：', '3 y - 2'],
+    ['$12.50，', 'x^2'],
+    ['$5与', 'x^2'],
+  ] as const) {
+    const html = renderToStaticMarkup(<MessageMarkdown text={`${prefix}$${formula}$`} />);
+    assert.ok(html.includes('<p>' + prefix + '<span class="katex">'), prefix);
+    assert.ok(
+      html.includes('<annotation encoding="application/x-tex">' + formula + '</annotation>'),
+    );
+    assert.equal((html.match(/class="katex"/g) ?? []).length, 1);
+    assert.match(html, /<\/span><\/p>/);
+  }
+});
+
+test('a price before wrapped math preserves Markdown emphasis and parentheses', () => {
+  const html = renderToStaticMarkup(<MessageMarkdown text="$5 and (**$x^2$**)" />);
+  assert.match(html, /<p>\$5 and \(<strong><span class="katex">/);
+  assert.match(html, /<annotation encoding="application\/x-tex">x\^2<\/annotation>/);
+  assert.match(html, /<\/strong>\)<\/p>/);
 });
