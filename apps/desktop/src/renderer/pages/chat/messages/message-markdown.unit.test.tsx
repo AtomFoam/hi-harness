@@ -93,3 +93,56 @@ test('local attachment paths survive spaces and Markdown delimiters without form
   );
   assert.doesNotMatch(untrusted, /data-image-path=|<img/);
 });
+
+test('CJK punctuation supports emphasis without changing code or link destinations', () => {
+  const text =
+    '中国古代律学称之为**“往而不返”**。也称*「示例」*。 `**“原文”**` [示例](https://example.org/a_b)';
+  const html = renderToStaticMarkup(<MessageMarkdown text={text} />);
+  assert.ok(html.includes('称之为<strong>“往而不返”</strong>。'));
+  assert.ok(html.includes('也称<em>「示例」</em>。'));
+  assert.ok(html.includes('<code>**“原文”**</code>'));
+  assert.ok(html.includes('href="https://example.org/a_b"'));
+});
+
+test('inline and display math coexist with prices, literal code and footnotes', () => {
+  const text = [
+    'Pay $5 and $10. Ratio $2:1$.[^note]',
+    '$$\\frac{3}{2}$$',
+    '$$\nx^2\n$$',
+    '`$x$`',
+    '```ts\nconst cost = "$5 and $10";\n```',
+    '[^note]: Details',
+  ].join('\n\n');
+  const html = renderToStaticMarkup(<MessageMarkdown text={text} />);
+  assert.equal((html.match(/class="katex"/g) ?? []).length, 3);
+  assert.equal((html.match(/class="katex-display"/g) ?? []).length, 2);
+  assert.ok(html.includes('$5 and $10'));
+  assert.ok(html.includes('<code>$x$</code>'));
+  assert.ok(html.includes('const cost = &quot;$5 and $10&quot;'));
+  assert.ok(html.includes('data-footnote-ref'));
+});
+
+test('malformed math stays visible and untrusted TeX cannot create links or images', () => {
+  const text = String.raw`$\frac{$ and $\href{https://example.org}{click}$ and $\includegraphics{https://example.org/x}$`;
+  const html = renderToStaticMarkup(<MessageMarkdown text={text} />);
+  assert.ok(html.includes('katex-error'));
+  assert.doesNotMatch(html, /<a |<img/);
+});
+
+test('escaped prices and fenced math examples remain literal alongside real math', () => {
+  const text = ['\\$5 and \\$10. $x^2$', '```math\n$x+y$\n```'].join('\n\n');
+  const html = renderToStaticMarkup(<MessageMarkdown text={text} />);
+  assert.equal((html.match(/class="katex"/g) ?? []).length, 1);
+  assert.ok(html.includes('$5 and $10'));
+  assert.ok(html.includes('<pre><code>$x+y$'));
+});
+
+test('prices do not consume the next formula, emphasis or inline code', () => {
+  const text = ['$5 and $x^2$', '$5 **or** $10', 'Pay $5 with `$code$`', '$2 + 3 = 5$'].join(
+    '\n\n',
+  );
+  const html = renderToStaticMarkup(<MessageMarkdown text={text} />);
+  assert.equal((html.match(/class="katex"/g) ?? []).length, 2);
+  assert.ok(html.includes('$5 <strong>or</strong> $10'));
+  assert.ok(html.includes('Pay $5 with <code>$code$</code>'));
+});

@@ -3,7 +3,12 @@ import { desktopBridge, installedWindows, windowsRequest } from '../../../host/d
 import { t } from '../../../i18n/locale.js';
 import Markdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import { createContext, memo, useContext, useId, useMemo, type ReactNode } from 'react';
+import rehypeKatex from 'rehype-katex';
+import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import type {} from 'remark-parse';
+import type { Plugin } from 'unified';
 import type { Nodes, Root } from 'mdast';
 import { ChatImage } from '../attachments.js';
 import { Icon } from '../../../ui/components.js';
@@ -54,6 +59,38 @@ function numberFootnoteIdentifiers() {
   };
 }
 
+// Consume a price's opening dollar before remark-math can pair it with the
+// next price or formula. Let the Markdown tokenizer handle code and escapes.
+const normalizeMath: Plugin<[string], Root> = function (source) {
+  const price =
+    /\$\d+(?:[.,]\d+)*(?=\s+(?:\*\*|[^\s+\-*/^=<>:×÷\\])|[–—，。；！？]|-\$|[,.](?!\d))/y;
+  this.data('micromarkExtensions')?.push({
+    text: {
+      36: {
+        tokenize(effects, ok, nok) {
+          return (code) => {
+            price.lastIndex = this.now().offset;
+            if (!price.test(source)) return nok(code);
+            effects.enter('data');
+            effects.consume(code);
+            effects.exit('data');
+            return ok;
+          };
+        },
+      },
+    },
+  });
+  function visit(node: Nodes) {
+    // Keep fenced examples literal even when rehype-katex is active.
+    if (node.type === 'code' && node.lang === 'math') node.lang = null;
+    if (node.type === 'inlineMath' && source.startsWith('$$', node.position?.start.offset)) {
+      node.data = { ...node.data, hProperties: { className: ['math-display'] } };
+    }
+    if ('children' in node) node.children.forEach(visit);
+  }
+  return visit;
+};
+
 const previewOptions = htmlOptions(true);
 const messageOptions = htmlOptions(false);
 
@@ -61,7 +98,7 @@ const messageOptions = htmlOptions(false);
 export const MessagePreview = memo(function MessagePreview({ text }: { text: string }) {
   return (
     <Markdown
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={[remarkGfm, remarkCjkFriendly]}
       remarkRehypeOptions={{ ...previewOptions, footnoteLabel: t('desktop.markdown.footnotes') }}
       allowedElements={['img', 'br']}
       unwrapDisallowed
@@ -287,6 +324,10 @@ export const MessageMarkdown = memo(function MessageMarkdown({
 }) {
   const chatPetImport =
     assistantMessage && typeof window !== 'undefined' && window.__hhChatPetImport === true;
+  const plugins: NonNullable<Options['remarkPlugins']> = [remarkGfm, remarkCjkFriendly];
+  const hasMath = text.includes('$');
+  if (hasMath) plugins.push(remarkMath, [normalizeMath, text]);
+  if (text.includes('[^')) plugins.push(numberFootnoteIdentifiers);
   const footnotePrefix = useId() + '-';
   // A new renderer is a new React component type and would remount images on every refresh.
   const components = useMemo(
@@ -297,7 +338,8 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   return (
     <div className="message-markdown">
       <Markdown
-        remarkPlugins={text.includes('[^') ? [remarkGfm, numberFootnoteIdentifiers] : [remarkGfm]}
+        remarkPlugins={plugins}
+        rehypePlugins={hasMath ? [[rehypeKatex, { strict: false, trust: false, maxSize: 20 }]] : []}
         remarkRehypeOptions={{
           ...messageOptions,
           clobberPrefix: footnotePrefix,
