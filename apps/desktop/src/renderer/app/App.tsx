@@ -77,6 +77,7 @@ import { GoalActions, GoalPage } from '../pages/goals/goal-page.js';
 import { GoalStatusChip } from '../pages/goals/goal-status-chip.js';
 import { PartnerArchive } from '../pages/archive/partner-archive.js';
 import { OutputRulesSettings } from '../pages/settings/output-rules-settings.js';
+import { MultiDeviceAccessSettings } from '../pages/settings/multi-device-access.js';
 import { MemorySettingsPage } from '../pages/memory/memory-settings.js';
 import { useGoalPages, useGoalVersions } from '../pages/goals/goal-pages.js';
 import { client } from '../host/chat-client.js';
@@ -102,6 +103,7 @@ import {
 import { AccountGate, AccountPanel, AccountMenu } from '../pages/accounts/accounts.js';
 import { desktopIdentity } from '../host/account-client.js';
 import { PluginsPanel } from '../pages/plugins/plugins.js';
+import { usePluginUpdates } from '../pages/plugins/plugin-updates.js';
 import { PetsPanel } from '../pages/pets/pets.js';
 import { PetAvatar as Avatar } from '../pages/pets/pet-avatar.js';
 import { SkillsPanel } from '../pages/skills/skills.js';
@@ -1071,6 +1073,7 @@ function PersonalAgentApp({
     agent.agentId,
     desktopIdentity(),
   ]);
+  const pluginUpdates = usePluginUpdates(connectionScope);
   const connectorCli = useConnectorCliStatus(
     hasSetup(account.providerId) ? connectionScope : undefined,
   );
@@ -2119,6 +2122,14 @@ function PersonalAgentApp({
         <ModelUsagePanel page={settingsPage} onNavigate={navigate} />
       )}
       {settingsPage === 'output-rules' && <OutputRulesSettings key={connectionScope} />}
+      {settingsPage === 'devices' && (
+        <MultiDeviceAccessSettings
+          key={connectionScope}
+          session={{ account, agent }}
+          onAccountChange={setAccount}
+          onAgentChange={setAgent}
+        />
+      )}
       {settingsPage === 'memory-store' && <MemorySettingsPage />}
       {settingsPage === 'activity' && (
         <IngestionPanel
@@ -2156,7 +2167,13 @@ function PersonalAgentApp({
           {featureOptions('settings.models')}
         </section>
       )}
-      {settingsPage === 'plugins' && <PluginsPanel onConnections={() => navigate('connections')} />}
+      {settingsPage === 'plugins' && (
+        <PluginsPanel
+          key={connectionScope}
+          pluginUpdates={pluginUpdates}
+          onConnections={() => navigate('connections')}
+        />
+      )}
     </>
   );
   const settingsPlugin = pages.items.find((item) => item.id === settingsPage && item.plugin);

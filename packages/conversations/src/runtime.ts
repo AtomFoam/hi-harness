@@ -1,4 +1,5 @@
 import { sidechatTitleGenerator } from './sidechat-title.js';
+import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import { observePreparation } from '@hi-harness/observability';
 import { traceServiceObject } from './spans.js';
 import { parseCardResult } from '@hi-harness/contracts';
@@ -697,6 +698,17 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     storage: options.storage,
     runtimes: options.runtimes,
     async onEvent(context, owner, runId, event) {
+      if (event.type === 'steer_updated' && owner.kind === 'conversation') {
+        // Persist delivery before recording the event's sequence. A replay can safely apply
+        // the same receipt again if the transcript write was interrupted.
+        await conversations.applySteerReceipt?.(context, {
+          conversationId: owner.conversationId,
+          runId,
+          inputId: event.inputId,
+          ...(event.attemptId !== undefined ? { attemptId: event.attemptId } : {}),
+          receipt: event.receipt,
+        });
+      }
       const recorded = await options.storage.transaction(context, async (tx) => {
         const found = await readRun(tx, context, runId);
         if (!found) throw new Error('run_record_missing');
@@ -1222,7 +1234,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     },
     reconcile: update,
     canSteerCurrent: (context, runId) => execution.canSteerCurrent(context, runId),
-    async steer(context, runId, instruction, pack) {
+    async steer(context, runId, instruction, pack, steerOptions) {
       const sent = pack && steeringBaselines.get(pack);
       const entry = sent?.entry;
       const baseline = sent?.baseline;
@@ -1248,7 +1260,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       let receipt: RuntimeControlReceipt;
       const submittedAt = new Date().toISOString();
       try {
-        receipt = await execution.steer(context, runId, instruction);
+        receipt = await execution.steer(context, runId, instruction, steerOptions);
       } catch (error) {
         // A thrown transport call is uncertain; never advance or retain its diff baseline.
         invalidate();
@@ -1502,11 +1514,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
               })
               .join('\n\n');
         }
+        const extractedAttachments = text.includes('/.hh-attachments/')
+          ? extractAttachmentViews(text).attachments
+          : [];
         return {
           id: m.messageId,
           ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}),
           role: m.role === 'user' ? 'user' : 'assistant',
           text,
+          ...(extractedAttachments.length ? { attachments: extractedAttachments } : {}),
           ...(m.quote ? { quote: m.quote } : {}),
           ...(m.eventReference ? { eventReference: m.eventReference } : {}),
           ...((references) => (references ? { references } : {}))(messageReferenceMetadata(m)),
@@ -2221,7 +2237,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const sources = await chat.historySources(context);
       const [views, folders] = await Promise.all([
         conversations.sidechatConversations(context, page && { ...page, limit: page.limit + 1 }),
-        page ? [] : conversations.sidechatFolders(context),
+        page?.before || page?.archived ? [] : conversations.sidechatFolders(context),
       ]);
       const sessions: import('@hi-harness/contracts').SidechatSummary[] = [];
       let pendingOrigins = 0;
@@ -2634,10 +2650,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         throw new ApplicationError('conflict', 'No pending approval');
       await port.respondApproval!(context, turn.runId, approvalId, decision);
     },
-    async close() {
-      await conversations.close();
-      await execution.close();
-    },
+    close: () => conversations.close(),
   });
   return {
     conversations,
